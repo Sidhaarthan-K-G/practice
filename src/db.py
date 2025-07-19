@@ -1,6 +1,5 @@
-import mysql.connector
-from flask import jsonify
-
+import psycopg2
+import psycopg2.extras
 
 class Execute:
     def __init__(self):
@@ -8,23 +7,23 @@ class Execute:
 
     def connect(self):
         try:
-            conn = mysql.connector.connect(
+            conn = psycopg2.connect(
                 host="localhost",
-                database="Zentask",
-                user="root",
+                dbname="Zentask",
+                user="postgres",
                 password="Cyber@Titan22",
             )
-            conn.autocommit = True
             return conn
-        except mysql.connector.Error as e:
-            print("Database Connection error:", e)
+        except psycopg2.Error as e:
+            print("PostgreSQL Connection Error:", e)
+            return None
 
     def table(self, query):
         cur = None
         try:
             cur = self.conn.cursor()
             cur.execute(query)
-
+            self.conn.commit()
         except Exception as e:
             print("Execution Failed:", e)
         finally:
@@ -35,11 +34,26 @@ class Execute:
         try:
             self.table(
                 """
-            create table if not exists login_details(
-                login_id int auto_increment primary key,
-                email varchar(255)not null,
-                password varchar(255)not null);
-            """
+                CREATE TABLE IF NOT EXISTS login_details(
+                    login_id SERIAL PRIMARY KEY,
+                    email VARCHAR(255) NOT NULL,
+                    password VARCHAR(255) NOT NULL
+                );
+                """
+            )
+        except Exception as e:
+            print("Table not created:", e)
+
+    def pwd_reset(self):
+        try:
+            self.table(
+                """
+                CREATE TABLE IF NOT EXISTS password_resets (
+                    reset_id SERIAL PRIMARY KEY,
+                    email VARCHAR(255) NOT NULL UNIQUE,
+                    password VARCHAR(255)
+                );
+                """
             )
         except Exception as e:
             print("Table not created:", e)
@@ -64,7 +78,7 @@ class Execute:
                 """
                 INSERT INTO login_details (email, password)
                 VALUES (%(email)s, %(password)s)
-            """,
+                """,
                 data,
             )
         except Exception as e:
@@ -75,16 +89,17 @@ class Execute:
         try:
             self.table(
                 """
-                create table if not exists signup_details(
-                    signup_id int auto_increment primary key,
-                    name varchar(255)not null,
-                    email varchar(255)not null,
-                    username varchar(255),
-                    password varchar(255)not null);
-                    """
+                CREATE TABLE IF NOT EXISTS signup_details(
+                    signup_id SERIAL PRIMARY KEY,
+                    name VARCHAR(255) NOT NULL,
+                    email VARCHAR(255) NOT NULL,
+                    username VARCHAR(255),
+                    password VARCHAR(255) NOT NULL
+                );
+                """
             )
         except Exception as e:
-            print("table not created:", e)
+            print("Table not created:", e)
 
     def signup_values(self, data):
         cur = None
@@ -94,12 +109,29 @@ class Execute:
                 """
                 INSERT INTO signup_details (name, email, username, password)
                 VALUES (%s, %s, %s, %s)
-            """,
+                """,
                 (data["name"], data["email"], data["username"], data["password"]),
             )
-            self.conn.commit()  # ✅ commit after insert
+            self.conn.commit()
         except Exception as e:
             print("Error in signup_values:", e)
+        finally:
+            if cur:
+                cur.close()
+
+    def insert_or_update_reset_email(self, email):
+        cur = None
+        try:
+            cur = self.conn.cursor()
+            cur.execute("SELECT reset_id FROM password_resets WHERE email = %s", (email,))
+            exists = cur.fetchone()
+            if exists:
+                cur.execute("UPDATE password_resets SET password = %s WHERE email = %s", (email, email))
+            else:
+                cur.execute("INSERT INTO password_resets (email) VALUES (%s)", (email,))
+            self.conn.commit()
+        except Exception as e:
+            print("Error in password reset:", e)
         finally:
             if cur:
                 cur.close()
@@ -107,13 +139,13 @@ class Execute:
     def verify_login(self, email, password):
         cur = None
         try:
-            cur = self.conn.cursor(dictionary=True)
+            cur = self.conn.cursor(cursor_factory=psycopg2.extras.DictCursor)
             cur.execute(
                 "SELECT * FROM signup_details WHERE email = %s AND password = %s",
                 (email, password),
             )
             user = cur.fetchone()
-            return user  # Returns user if found, else None
+            return dict(user) if user else None
         except Exception as e:
             print("Login verification error:", e)
             return None
@@ -124,10 +156,10 @@ class Execute:
     def verify_email(self, email):
         cur = None
         try:
-            cur = self.conn.cursor(dictionary=True)
+            cur = self.conn.cursor(cursor_factory=psycopg2.extras.DictCursor)
             cur.execute("SELECT * FROM signup_details WHERE email = %s", (email,))
             user = cur.fetchone()
-            return user  # Returns user if found, else None
+            return dict(user) if user else None
         except Exception as e:
             print("Email verification error:", e)
             return None
@@ -138,18 +170,18 @@ class Execute:
     def verify_signup(self, username, email):
         cur = None
         try:
-            cur = self.conn.cursor(dictionary=True)
+            cur = self.conn.cursor(cursor_factory=psycopg2.extras.DictCursor)
             cur.execute(
                 """
                 SELECT * FROM signup_details
                 WHERE username = %s OR email = %s
-            """,
+                """,
                 (username, email),
             )
-            return cur.fetchall()  # ✅ fetches result fully
+            return [dict(row) for row in cur.fetchall()]
         except Exception as e:
             print("Not able to fetch data", e)
-            return None  # better than empty list for clarity
+            return None
         finally:
             if cur:
                 cur.close()
@@ -158,13 +190,14 @@ class Execute:
         try:
             self.table(
                 """
-                create table if not exists tasks(
-                    Task_id int auto_increment primary key,
-                    Task varchar(255)not null,
-                    Due_date varchar(255)not null,
-                    Priority varchar(255) not null,
-                    Status varchar(255)default "Not Done",
-                    email varchar(255)not null)
+                CREATE TABLE IF NOT EXISTS tasks(
+                    Task_id SERIAL PRIMARY KEY,
+                    Task VARCHAR(255) NOT NULL,
+                    Due_date VARCHAR(255) NOT NULL,
+                    Priority VARCHAR(255) NOT NULL,
+                    Status VARCHAR(255) DEFAULT 'Not Done',
+                    email VARCHAR(255) NOT NULL
+                );
                 """
             )
         except Exception as e:
@@ -174,9 +207,9 @@ class Execute:
         try:
             self.insert(
                 """
-            INSERT INTO tasks (Task, Due_date, Priority, Status, Email)
-            VALUES (%(task)s, %(date)s, %(priority)s, 'Not Done', %(email)s)
-        """,
+                INSERT INTO tasks (Task, Due_date, Priority, Status, email)
+                VALUES (%(task)s, %(date)s, %(priority)s, 'Not Done', %(email)s)
+                """,
                 data,
             )
         except Exception as e:
@@ -186,11 +219,12 @@ class Execute:
     def get_user_by_email(self, email):
         cur = None
         try:
-            cur = self.conn.cursor(dictionary=True)
+            cur = self.conn.cursor(cursor_factory=psycopg2.extras.DictCursor)
             cur.execute(
                 "SELECT username FROM signup_details WHERE email = %s", (email,)
             )
-            return cur.fetchone()
+            user = cur.fetchone()
+            return dict(user) if user else None
         except Exception as e:
             print("Error fetching user info:", e)
             return None
@@ -201,12 +235,12 @@ class Execute:
     def get_tasks(self, email):
         cur = None
         try:
-            cur = self.conn.cursor(dictionary=True)
+            cur = self.conn.cursor(cursor_factory=psycopg2.extras.DictCursor)
             cur.execute(
-                "SELECT * FROM tasks WHERE Email = %s ORDER BY Status ASC", (email,)
+                "SELECT * FROM tasks WHERE email = %s ORDER BY Status ASC", (email,)
             )
             tasks = cur.fetchall()
-            return tasks
+            return [dict(row) for row in tasks]
         except Exception as e:
             print("Error fetching tasks:", e)
             return []
@@ -217,11 +251,12 @@ class Execute:
     def update_tasks(self, task):
         cur = None
         try:
-            cur = self.conn.cursor(dictionary=True)
+            cur = self.conn.cursor()
             cur.execute(
-                "update tasks set Status=%s where task=%s and email=%s",
+                "UPDATE tasks SET Status = %s WHERE Task = %s AND email = %s",
                 (task["Status"], task["task"], task["email"]),
             )
+            self.conn.commit()
         except Exception as e:
             print("Error updating the status:", e)
             return []
@@ -229,14 +264,29 @@ class Execute:
     def update_pwd(self, password, email):
         cur = None
         try:
-            cur = self.conn.cursor(dictionary=True)
+            cur = self.conn.cursor()
             cur.execute(
-                "update signup_details set password=%s where email=%s",
-                (password, email),
+                "UPDATE signup_details SET password = %s WHERE email = %s",
+                (password, email)
             )
+            cur.execute("SELECT reset_id FROM password_resets WHERE email = %s", (email,))
+            exists = cur.fetchone()
+            if exists:
+                cur.execute(
+                    "UPDATE password_resets SET password = %s WHERE email = %s",
+                    (password, email)
+                )
+            else:
+                cur.execute(
+                    "INSERT INTO password_resets (email, password) VALUES (%s, %s)",
+                    (email, password)
+                )
+            self.conn.commit()
         except Exception as e:
-            print("Error updating the status:", e)
-            return []
+            print("❌ Error updating password:", e)
+        finally:
+            if cur:
+                cur.close()
 
     def update_status_by_id(self, task_id, new_status):
         cur = None
@@ -259,10 +309,39 @@ class Execute:
         try:
             cur = self.conn.cursor()
             cur.execute("DELETE FROM tasks WHERE Task_id = %s", (task_id,))
+            self.conn.commit()
             return cur.rowcount > 0
         except Exception as e:
             print("Error deleting row", e)
             return False
+        finally:
+            if cur:
+                cur.close()
+                
+    def get_task_stats(self,email):
+        cur = None
+        try:
+            cur = self.conn.cursor()
+            cur.execute("select status,count(*) as count from tasks where email=%s group by status",(email,))
+            rows = cur.fetchall()
+            stats = {
+                'Not Done':0,
+                'In Progress':0,
+                'Done':0,
+                'Overdue':0
+            }
+            for status,count in rows:
+                if status in stats:
+                    stats[status]=count
+                    
+            return stats
+        except Exception as e:
+            print("❌ Error in get_task_stats:", e)
+            return None
+        finally:
+            if cur:
+                cur.close()
+            
 
     def __del__(self):
         if self.conn:

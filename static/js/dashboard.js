@@ -145,81 +145,86 @@ $(document).ready(function () {
     }
 
     async function fetchTasks() {
-        const tableSelector = "#tasktable";
-        let spinnerTimeout = setTimeout(() => {
-            showSpinnerInTable(tableSelector, 5);
-        }, 300);
-
-        try {
-            const data = await $.ajax({
-                url: "/api/get_tasks",
-                method: "GET",
-                dataType: "json"
-            });
-
-            clearTimeout(spinnerTimeout);
-            showSpinnerInTable(tableSelector, 5);
-
-            await new Promise(resolve => setTimeout(resolve, 2000));
-            clearTableBody(tableSelector);
-
-            if (data?.tasks?.length > 0) {
-                data.tasks.forEach(row => {
-                    let statusHtml = "";
-
-                    if (row.Status === "Overdue") {
-                        statusHtml = `
-                            <div class="form-select readonly-dropdown">
-                                <i class="fas fa-clock text-danger me-2"></i> Overdue
-                            </div>
-                        `;
-                    } else {
-                        statusHtml = `
-                            <select class="status-select" data-taskid="${row.Task_id}">
-                                <option value="Not Done" ${row.Status === "Not Done" ? "selected" : ""}>Not Done</option>
-                                <option value="In Progress" ${row.Status === "In Progress" ? "selected" : ""}>In Progress</option>
-                                <option value="Done" ${row.Status === "Done" ? "selected" : ""}>Done</option>
-                                <option value="Overdue" ${row.Status === "Overdue" ? "selected" : ""}>Overdue</option>
-                            </select>
-                        `;
-                    }
-
-                    const tr = `
-                        <tr data-email="${row.email}" data-taskid="${row.Task_id}">
-                            <td>${row.Task}</td>
-                            <td>${row.Due_date}</td>
-                            <td>${row.Priority}</td>
-                            <td>${statusHtml}</td>
-                            <td style="text-align:center;">
-                                <button class="delete-task-btn custom-delete-btn" title="Delete Task">
-                                    <i class="fa-solid fa-trash-can"></i>
-                                </button>
-                            </td>
-                        </tr>`;
-                    $(`${tableSelector} tbody`).append(tr);
-                });
-
-                $('.status-select').select2({
-                    width: '100%',
-                    templateResult: formatStatusOption,
-                    templateSelection: formatStatusOption,
-                    minimumResultsForSearch: Infinity
-                });
-            } else {
-                $(`${tableSelector} tbody`).html(`
-                    <tr><td colspan="5" style="text-align:center; color:#ccc;">No tasks found.</td></tr>
-                `);
-            }
-
-            markOverdueTasks();
-
-        } catch (err) {
-            clearTimeout(spinnerTimeout);
-            $(`${tableSelector} tbody`).html(`
-                <tr><td colspan="5" style="text-align:center; color:red;">Failed to load tasks.</td></tr>
-            `);
+        showSpinnerInTable("#tasktable", 5);
+        const startTime = Date.now();
+        function hideSpinnerAndRender(renderFn) {
+            const elapsed = Date.now() - startTime;
+            const delay = Math.max(0, 2000 - elapsed);
+            setTimeout(renderFn, delay);
         }
+        $.ajax({
+            url: "/api/get_tasks",
+            method: "GET",
+            success: function (data) {
+                hideSpinnerAndRender(function() {
+                    const taskBody = $("#taskTableBody");
+                    taskBody.empty();
+                    if (data?.tasks?.length > 0) {
+                    data.tasks.forEach((task) => {
+                        const status = task.status.toLowerCase();
+                        let statusHtml = "";
+                        if (status === "overdue") {
+                            statusHtml = `
+                                <div class="form-select readonly-dropdown">
+                                    <i class="fas fa-clock text-danger me-2"></i> Overdue
+                                </div>
+                            `;
+                        } else {
+                            statusHtml = `
+                                <select class="form-select status-select" data-task-id="${task.task_id}">
+                                    <option value="Not Done" ${task.status === "Not Done" ? "selected" : ""}>Not Done</option>
+                                    <option value="In Progress" ${task.status === "In Progress" ? "selected" : ""}>In Progress</option>
+                                    <option value="Done" ${task.status === "Done" ? "selected" : ""}>Done</option>
+                                </select>
+                            `;
+                        }
+                        const row = `
+                            <tr data-taskid="${task.task_id}" data-email="${task.email || ''}">
+                                <td>${task.task}</td>
+                                <td>${task.due_date}</td>
+                                <td>${task.priority}</td>
+                                <td>${statusHtml}</td>
+                                <td>
+                                    <button class="btn btn-sm btn-danger delete-task-btn" data-task-id="${task.task_id}">
+                                        <i class="fa-solid fa-trash-can"></i>
+                                    </button>
+                                </td>
+                            </tr>
+                        `;
+                        taskBody.append(row);
+                    });
+
+                    // Initialize Select2 for better dropdown UI
+                    $(".status-select").select2({
+                        width: "100%",
+                        minimumResultsForSearch: Infinity
+                    });
+
+                    // Bind delete event
+                    $(".delete-task-btn").click(function () {
+                        const taskId = $(this).data("task-id");
+                        deleteTask(taskId);
+                    });
+
+                    // Call overdue validation after rendering
+                    markOverdueTasks();
+                    } else {
+                        taskBody.html("<tr><td colspan='5' class='text-center'>No tasks found</td></tr>");
+                    }
+                });
+            },
+            error: function (err) {
+                hideSpinnerAndRender(function() {
+                    const taskBody = $("#taskTableBody");
+                    taskBody.empty();
+                    console.error("Error fetching tasks:", err);
+                });
+            }
+        });
     }
+
+
+
 
     $("#statusfilter").on("change", function () {
         const selectedStatus = $(this).val().toLowerCase();

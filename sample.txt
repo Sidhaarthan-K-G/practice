@@ -1,152 +1,450 @@
-from flask import Flask
-from flask import render_template
-from flask import request
-from flask import redirect
-from flask import url_for
-from flask import flash,jsonify
-from flask import session
-from src.db import Execute
 
-app=Flask(__name__)
-app.secret_key = 'your-secret-key'
-@app.before_request
-def create():
-    try:
-        e=Execute()
-        e.login_table()
-        e.signup_table()
-        e.task_table()
-    except Exception as e:
-        print("table not created")
-    
-@app.route("/")
-def home():
-    return render_template("home.html")
-@app.route("/login", methods=["GET", "POST"])
-def login():
-    try:
-        if request.method == "POST":
-            data = {
-                "email": request.form.get("email").strip().lower(),
-                "password": request.form.get("password")
-            }
-            e = Execute()
-            user = e.verify_login(data["email"], data["password"])
-            if user:
-                # Set session variables
-                session["user_id"] = user["signup_id"]
-                session["email"] = user["email"]
+
+import mysql.connector
+from flask import jsonify
+
+
+class Execute:
+    def __init__(self):
+        self.conn = self.connect()
+
+    def connect(self):
+        try:
+            conn = mysql.connector.connect(
+                host="localhost",
+                database="Zentask",
+                user="root",
+                password="Cyber@Titan22",
+            )
+            conn.autocommit = True
+            return conn
+        except mysql.connector.Error as e:
+            print("MySQL Connection Error:", e)
+            return None
+
+    def table(self, query):
+        cur = None
+        try:
+            cur = self.conn.cursor()
+            cur.execute(query)
+
+        except Exception as e:
+            print("Execution Failed:", e)
+        finally:
+            if cur:
+                cur.close()
+
+    def login_table(self):
+        try:
+            self.table(
+                """
+            create table if not exists login_details(
+                login_id int auto_increment primary key,
+                email varchar(255)not null,
+                password varchar(255)not null);
+            """
+            )
+        except Exception as e:
+            print("Table not created:", e)
+            
+    def pwd_reset(self):
+        try:
+            self.table(
+                """
+                create table if not exists password_resets (
+                    reset_id INT AUTO_INCREMENT PRIMARY KEY,
+                    email VARCHAR(255) NOT NULL UNIQUE,
+                    password varchar(255)
+                );
+
+                """
+            )
+        except Exception as e:
+            print("Table not created:",e)
+
+    def insert(self, query, data):
+        cur = None
+        try:
+            cur = self.conn.cursor()
+            cur.execute(query, data)
+            self.conn.commit()
+            print("Data inserted successfully:", data)
+        except Exception as e:
+            print("Execution Failed:", e)
+            return []
+        finally:
+            if cur:
+                cur.close()
+
+    def login_values(self, data):
+        try:
+            self.insert(
+                """
+                INSERT INTO login_details (email, password)
+                VALUES (%(email)s, %(password)s)
+            """,
+                data,
+            )
+        except Exception as e:
+            print("Data not inserted:", e)
+            return []
+
+    def signup_table(self):
+        try:
+            self.table(
+                """
+                create table if not exists signup_details(
+                    signup_id int auto_increment primary key,
+                    name varchar(255)not null,
+                    email varchar(255)not null,
+                    username varchar(255),
+                    password varchar(255)not null);
+                    """
+            )
+        except Exception as e:
+            print("table not created:", e)
+
+    def signup_values(self, data):
+        cur = None
+        try:
+            cur = self.conn.cursor()
+            cur.execute(
+                """
+                INSERT INTO signup_details (name, email, username, password)
+                VALUES (%s, %s, %s, %s)
+            """,
+                (data["name"], data["email"], data["username"], data["password"]),
+            )
+            self.conn.commit()  # ✅ commit after insert
+        except Exception as e:
+            print("Error in signup_values:", e)
+        finally:
+            if cur:
+                cur.close()
                 
-                e.login_values(data)
-                return redirect(url_for("dashboard", user=user["username"]))
+    def insert_or_update_reset_email(self, email):
+        cur = None
+        try:
+            cur = self.conn.cursor()
+            cur.execute("SELECT id FROM password_resets WHERE email = %s", (email,))
+            exists = cur.fetchone()
+            if exists:
+                cur.execute("UPDATE password_resets SET password = %s WHERE email = %s", (email,))
             else:
-                
-                return redirect(url_for("login"))
-        return render_template("login.html")
-    except Exception as e:
-        print("Login error:", e)
+                cur.execute("INSERT INTO password_resets (email) VALUES (%s)", (email,))
+            self.conn.commit()
+        except Exception as e:
+            print("Error in password reset:", e)
+        finally:
+            if cur:
+                cur.close()
+
+    def verify_login(self, email, password):
+        cur = None
+        try:
+            cur = self.conn.cursor(dictionary=True)
+            cur.execute(
+                "SELECT * FROM signup_details WHERE email = %s AND password = %s",
+                (email, password),
+            )
+            user = cur.fetchone()
+            return user  # Returns user if found, else None
+        except Exception as e:
+            print("Login verification error:", e)
+            return None
+        finally:
+            if cur:
+                cur.close()
+
+    def verify_email(self, email):
+        cur = None
+        try:
+            cur = self.conn.cursor(dictionary=True)
+            cur.execute("SELECT * FROM signup_details WHERE email = %s", (email,))
+            user = cur.fetchone()
+            return user  # Returns user if found, else None
+        except Exception as e:
+            print("Email verification error:", e)
+            return None
+        finally:
+            if cur:
+                cur.close()
+
+    def verify_signup(self, username, email):
+        cur = None
+        try:
+            cur = self.conn.cursor(dictionary=True)
+            cur.execute(
+                """
+                SELECT * FROM signup_details
+                WHERE username = %s OR email = %s
+            """,
+                (username, email),
+            )
+            return cur.fetchall()  # ✅ fetches result fully
+        except Exception as e:
+            print("Not able to fetch data", e)
+            return None  # better than empty list for clarity
+        finally:
+            if cur:
+                cur.close()
+
+    def task_table(self):
+        try:
+            self.table(
+                """
+                create table if not exists tasks(
+                    Task_id int auto_increment primary key,
+                    Task varchar(255)not null,
+                    Due_date varchar(255)not null,
+                    Priority varchar(255) not null,
+                    Status varchar(255)default "Not Done",
+                    email varchar(255)not null)
+                """
+            )
+        except Exception as e:
+            print("Table not created", e)
+
+    def insert_task(self, data):
+        try:
+            self.insert(
+                """
+            INSERT INTO tasks (Task, Due_date, Priority, Status, Email)
+            VALUES (%(task)s, %(date)s, %(priority)s, 'Not Done', %(email)s)
+        """,
+                data,
+            )
+        except Exception as e:
+            print("Task not added:", e)
+            return []
+
+    def get_user_by_email(self, email):
+        cur = None
+        try:
+            cur = self.conn.cursor(dictionary=True)
+            cur.execute(
+                "SELECT username FROM signup_details WHERE email = %s", (email,)
+            )
+            return cur.fetchone()
+        except Exception as e:
+            print("Error fetching user info:", e)
+            return None
+        finally:
+            if cur:
+                cur.close()
+
+    def get_tasks(self, email):
+        cur = None
+        try:
+            cur = self.conn.cursor(dictionary=True)
+            cur.execute(
+                "SELECT * FROM tasks WHERE Email = %s ORDER BY Status ASC", (email,)
+            )
+            tasks = cur.fetchall()
+            return tasks
+        except Exception as e:
+            print("Error fetching tasks:", e)
+            return []
+        finally:
+            if cur:
+                cur.close()
+
+    def update_tasks(self, task):
+        cur = None
+        try:
+            cur = self.conn.cursor(dictionary=True)
+            cur.execute(
+                "update tasks set Status=%s where task=%s and email=%s",
+                (task["Status"], task["task"], task["email"]),
+            )
+        except Exception as e:
+            print("Error updating the status:", e)
+            return []
+
+    def update_pwd(self, password, email):
+        cur = None
+        try:
+            cur = self.conn.cursor()
+            cur.execute(
+                "UPDATE signup_details SET password = %s WHERE email = %s",
+                (password, email)
+            )
+            cur.execute("SELECT id FROM password_resets WHERE email = %s", (email,))
+            exists = cur.fetchone()
+            if exists:
+                cur.execute(
+                    "UPDATE password_resets SET password = %s WHERE email = %s",
+                    (password, email)
+                )
+            else:
+                cur.execute(
+                    "INSERT INTO password_resets (email, password) VALUES (%s, %s)",
+                    (email, password)
+                )
+            self.conn.commit()
+        except Exception as e:
+            print("❌ Error updating password:", e)
+        finally:
+            if cur:
+                cur.close()
+
+
+    def update_status_by_id(self, task_id, new_status):
+        cur = None
+        try:
+            cur = self.conn.cursor()
+            cur.execute(
+                "UPDATE tasks SET Status = %s WHERE Task_id = %s", (new_status, task_id)
+            )
+            self.conn.commit()
+            return True
+        except Exception as e:
+            print("Error updating task status by ID:", e)
+            return False
+        finally:
+            if cur:
+                cur.close()
+
+    def delete_by_id(self, task_id):
+        cur = None
+        try:
+            cur = self.conn.cursor()
+            cur.execute("DELETE FROM tasks WHERE Task_id = %s", (task_id,))
+            return cur.rowcount > 0
+        except Exception as e:
+            print("Error deleting row", e)
+            return False
+
+    def __del__(self):
+        if self.conn:
+            self.conn.close()
+
+
+
+====================================================
+
+admindb.py:
+
+import mysql.connector
+from flask import jsonify
+import traceback
+
+class Admin:
+    def __init__(self):
+        self.conn = self.connect()
+
+    def connect(self):
+        try:
+            conn = mysql.connector.connect(
+                host = "localhost",
+                database = "Zentask",
+                user = "root",
+                password = "Cyber@Titan22",
+            )
+            conn.autocommit = True
+            return conn
+        except mysql.connector.Error as e:
+            print("Database Connection error:",e)
+
+    def table(self, query):
+        cur = None
+        try:
+            cur = self.conn.cursor()
+            cur.execute(query)
+
+        except Exception as e:
+            print("Execution Failed:", e)
+        finally:
+            if cur:
+                cur.close()
+
+    def admin_table(self):
+        try:
+            self.table(
+                """
+                create table if not exists admin_login(
+                    admin_id int auto_increment primary key,
+                    email varchar(255) not null,
+                    password varchar(255) not null)
+                    """
+            )
+        except Exception as e:
+            print("table not created:", e)
+
+    def verify_admin(self, email, password):
+        cur = None
+        try:
+            cur = self.conn.cursor(dictionary=True)
+            cur.execute(
+                "select * from admin_login where email=%s and password=%s",
+                (email, password),
+            )
+            user = cur.fetchone()
+            return user
+        except Exception as e:
+            print("Admin verification error:", e)
+
+    def get_user_by_email(self, email):
+        cur = None
+        try:
+            cur = self.conn.cursor(dictionary=True)
+            cur.execute(
+                "SELECT username FROM signup_details WHERE email = %s", (email,)
+            )
+            return cur.fetchone()
+        except Exception as e:
+            print("Error fetching user info:", e)
+            return None
+        finally:
+            if cur:
+                cur.close()
+
+    def signup_table(self):
+        cur = None
+        try:
+            cur = self.conn.cursor(dictionary=True)
+            cur.execute("select*from signup_details order by signup_id desc")
+            return cur.fetchall()
+        except Exception as e:
+            print("Error loading signup table:",e)
+            return[]
         
-        return render_template("login.html")
+    def login_table(self):
+        cur = None
+        try:
+            cur = self.conn.cursor(dictionary=True)
+            cur.execute("select*from login_details order by login_id desc")
+            return cur.fetchall()
+        except Exception as e:
+            print("Error loading login table:",e)
+            return[]
 
-
-@app.route('/signup', methods=["GET", "POST"])
-def signup():
-    try:
-        if request.method == "POST":
-            data = {
-                "name": request.form.get("name").strip(),
-                "email": request.form.get("email").strip().lower(),
-                "username": request.form.get("username").strip().lower(),
-                "password": request.form.get("password")
-            }
-
-            e = Execute()
-            existing_user = e.verify_signup(data["username"], data["email"])
-
-            if existing_user:
-                flash("User already exists. Try a different username or email.")
-                return redirect(url_for("signup"))
-
-            # Insert new user
-            e.signup_values(data)
-            
-            return redirect(url_for("dashboard", user=data["email"]))
+    def delete_by_id(self, signup_id):
+        cur = None
+        try:
+            cur = self.conn.cursor()
+            cur.execute("DELETE FROM signup_details WHERE signup_id = %s", (signup_id,))
+            return cur.rowcount > 0
+        except Exception as e:
+            print("Error deleting row", e)
+            return False
         
-        return render_template("signup.html")
-    except Exception as e:
-        print("Signup error:", e)
-        flash("An error occurred during signup. Please try again.")
-        return render_template("signup.html")
-    
-    
-    
-@app.route("/dashboard")
-def dashboard():
-    try:
-        if "email" not in session:
-            flash("Please log in to view dashboard")
-            return redirect(url_for("login"))
-        e = Execute()
-        user_data = e.get_user_by_email(session["email"])  # You'll add this method
-        username = user_data.get("username") if user_data else "User"
+    def get_password_reset_history(self):
+        cur = None
+        try:
+            cur = self.conn.cursor(dictionary=True)
+            cur.execute("SELECT email, password FROM password_resets ORDER BY id DESC")
+            return cur.fetchall()
+        except Exception as e:
+            print("Error fetching password reset history:", e)
+            return []
+        finally:
+            if cur:
+                cur.close()
 
-        return render_template("dashboard.html", username=username)
-    except Exception as e:
-        print("Error loading dashboard:", e)
-        flash("Error loading tasks. Please try again.")
-        return redirect(url_for("login"))
-    
-@app.route("/api/get_tasks",methods=["GET"])
-def get_tasks():
-    try:
-        if "email" not in session:
-            return jsonify({"error":"Unauthorized"}),401
-        e=Execute()
-        tasks=e.get_tasks(session["email"])
-        
-        return jsonify({"tasks":tasks})
-    except Exception as e:
-        print("Error fetching tasks:",e)
-        return[]
-    
-@app.route("/new_task",methods=["POST","GET"])
-def new_tasks():
-    try:
-        if "email" not in session:
-            
-            return redirect(url_for("login"))
-        if request.method == "POST":
-            data={
-                "task":request.form.get("task").strip(),
-                "date":request.form.get("date").strip(),
-                "priority":request.form.get("priority").strip(),
-                "email":session["email"]
-            }
-            e=Execute()
-            e.insert_task(data)
-            return redirect(url_for("dashboard"))
-        return render_template("new_task.html")
-    except Exception as e:
-        print("Task not added:",e)
-        return redirect(url_for("new_task"))
 
-@app.route("/api/update_tasks",methods=["POST"])
-def update_tasks():
-    try:
-        tasks=request.get_json()
-        e=Execute()
-        for i in tasks:
-            e.update_tasks(i)
-        return jsonify({"message":"Task updated"}),200
-    except Exception as e:
-        print("Status not updated",e)
-        return jsonify({"error":"failed"}),500
-    
+    def __del__(self):
+        if self.conn:
+            self.conn.close()
 
-@app.route("/logout")
-def logout():
-    session.clear()
-    return render_template("login.html")
 
-if __name__=="__main__":
-    app.run(debug=True)

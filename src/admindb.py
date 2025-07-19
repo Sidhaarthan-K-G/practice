@@ -1,4 +1,5 @@
-import mysql.connector
+import psycopg2
+import psycopg2.extras
 from flask import jsonify
 import traceback
 
@@ -8,23 +9,22 @@ class Admin:
 
     def connect(self):
         try:
-            conn = mysql.connector.connect(
-                host = "localhost",
-                database = "Zentask",
-                user = "root",
-                password = "Cyber@Titan22",
+            conn = psycopg2.connect(
+                host="localhost",
+                dbname="Zentask",
+                user="postgres",
+                password="Cyber@Titan22",
             )
             conn.autocommit = True
             return conn
-        except mysql.connector.Error as e:
-            print("Database Connection error:",e)
+        except psycopg2.Error as e:
+            print("Database Connection error:", e)
 
     def table(self, query):
         cur = None
         try:
             cur = self.conn.cursor()
             cur.execute(query)
-
         except Exception as e:
             print("Execution Failed:", e)
         finally:
@@ -35,11 +35,12 @@ class Admin:
         try:
             self.table(
                 """
-                create table if not exists admin_login(
-                    admin_id int auto_increment primary key,
-                    email varchar(255) not null,
-                    password varchar(255) not null)
-                    """
+                CREATE TABLE IF NOT EXISTS admin_login(
+                    admin_id SERIAL PRIMARY KEY,
+                    email VARCHAR(255) NOT NULL,
+                    password VARCHAR(255) NOT NULL
+                )
+                """
             )
         except Exception as e:
             print("table not created:", e)
@@ -47,9 +48,9 @@ class Admin:
     def verify_admin(self, email, password):
         cur = None
         try:
-            cur = self.conn.cursor(dictionary=True)
+            cur = self.conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
             cur.execute(
-                "select * from admin_login where email=%s and password=%s",
+                "SELECT * FROM admin_login WHERE email=%s AND password=%s",
                 (email, password),
             )
             user = cur.fetchone()
@@ -60,7 +61,7 @@ class Admin:
     def get_user_by_email(self, email):
         cur = None
         try:
-            cur = self.conn.cursor(dictionary=True)
+            cur = self.conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
             cur.execute(
                 "SELECT username FROM signup_details WHERE email = %s", (email,)
             )
@@ -75,22 +76,22 @@ class Admin:
     def signup_table(self):
         cur = None
         try:
-            cur = self.conn.cursor(dictionary=True)
-            cur.execute("select*from signup_details order by signup_id desc")
+            cur = self.conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+            cur.execute("SELECT * FROM signup_details ORDER BY signup_id DESC")
             return cur.fetchall()
         except Exception as e:
-            print("Error loading signup table:",e)
-            return[]
+            print("Error loading signup table:", e)
+            return []
         
     def login_table(self):
         cur = None
         try:
-            cur = self.conn.cursor(dictionary=True)
-            cur.execute("select*from login_details order by login_id desc")
+            cur = self.conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+            cur.execute("SELECT * FROM login_details ORDER BY login_id DESC")
             return cur.fetchall()
         except Exception as e:
-            print("Error loading login table:",e)
-            return[]
+            print("Error loading login table:", e)
+            return []
 
     def delete_by_id(self, signup_id):
         cur = None
@@ -101,6 +102,19 @@ class Admin:
         except Exception as e:
             print("Error deleting row", e)
             return False
+        
+    def get_password_reset_history(self):
+        cur = None
+        try:
+            cur = self.conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+            cur.execute("SELECT email, password FROM password_resets ORDER BY reset_id DESC")
+            return cur.fetchall()
+        except Exception as e:
+            print("Error fetching password reset history:", e)
+            return []
+        finally:
+            if cur:
+                cur.close()
 
     def __del__(self):
         if self.conn:
