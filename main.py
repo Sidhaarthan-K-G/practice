@@ -231,11 +231,17 @@ def update_tasks():
         tasks = request.get_json()
         e = Execute()
         for i in tasks:
-            e.update_tasks(i)
-        return jsonify({"message": "Task updated"}), 200
+            task_id = i.get("task_id")
+            new_status = i.get("status")
+
+            if task_id and new_status:
+                e.update_status_by_id(task_id, new_status)
+
+        return jsonify({"message": "Tasks updated"}), 200
     except Exception as e:
         print("Status not updated", e)
         return jsonify({"error": "failed"}), 500
+
 
 
 @app.route("/api/delete_tasks", methods=["POST"])

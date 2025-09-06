@@ -237,14 +237,15 @@ $(document).ready(function () {
     function update() {
         const updates = [];
         $('#tasktable tbody tr').each(function () {
-            const task = $(this).find('td:eq(0)').text().trim();
+            const task_id = $(this).data("taskid");  // ✅ match attribute
             const status = $(this).find('select.status-select').val();
             const email = $(this).data("email");
 
-            if (task && status) {
-                updates.push({ task: task, Status: status, email: email });
+            if (task_id && status) {
+                updates.push({ task_id: task_id, status: status, email: email });
             }
         });
+        console.log("Updates payload:", updates);
 
         if (updates.length === 0) {
             showFlashMessage("No updates to process.", "error");
@@ -263,6 +264,7 @@ $(document).ready(function () {
             error: () => showFlashMessage("Status update failed", "error")
         });
     }
+
 
     $(document).on("click", ".delete-task-btn", function () {
         const row = $(this).closest("tr");
